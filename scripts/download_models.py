@@ -20,6 +20,18 @@ from app.config import Settings  # noqa: E402
 settings = Settings()
 hf_home = settings.hf_home or (settings.data_dir / "hf")
 hf_home.mkdir(parents=True, exist_ok=True)
+
+# `hf auth login` saves the token under the DEFAULT HF home, but we repoint
+# HF_HOME at the project cache below — so capture the login token first and
+# pass it on via HF_TOKEN, otherwise downloads of gated repos run anonymous.
+if "HF_TOKEN" not in os.environ:
+    for tok in (Path(os.environ.get("HF_TOKEN_PATH", "")),
+                Path.home() / ".cache" / "huggingface" / "token",
+                hf_home / "token"):
+        if tok and tok.is_file() and tok.read_text().strip():
+            os.environ["HF_TOKEN"] = tok.read_text().strip()
+            break
+
 os.environ["HF_HOME"] = str(hf_home)  # same cache the server reads
 os.environ.pop("HF_HUB_OFFLINE", None)
 
