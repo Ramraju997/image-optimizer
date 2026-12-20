@@ -43,11 +43,10 @@ class ModelSpec(BaseModel):
 
     @property
     def resident_mb(self) -> int:
-        """VRAM actually held while loaded, after CPU offload."""
+        """Peak VRAM while in use. With model offload, vram_mb should be the
+        largest component plus activations; sequential offload streams layers."""
         if self.backend == "diffusers" and self.offload == "sequential":
             return min(self.vram_mb, 3000)
-        if self.backend == "diffusers" and self.offload == "model":
-            return min(self.vram_mb, max(4000, self.vram_mb // 2))
         return self.vram_mb
 
     def is_downloaded(self, hf_home: Path | None = None) -> bool | None:

@@ -4,7 +4,8 @@
 #            landmarks, editor, identity, verifier, upscaler)
 #   backend  which loader in app/models/loaders.py builds it
 #   source   HF repo id, Ollama tag, or a local path
-#   vram_mb  rough resident VRAM estimate; the manager evicts LRU models to fit
+#   vram_mb  peak VRAM while in use (with offload: biggest component + activations);
+#            the manager evicts LRU models to fit
 #   offload  diffusers only: none | model | sequential (trade speed for VRAM)
 #
 # Estimates are for fp16/bf16. On an 8 GB laptop GPU the big editors only run
@@ -55,6 +56,22 @@ models:
     notes: "Also provides ArcFace embeddings for the verifier"
 
   # ---- Editors -------------------------------------------------------------
+  # FLUX Kontext for 8 GB GPUs: 4-bit GGUF transformer + 4-bit T5, model offload.
+  # Base repo is gated: accept the license on Hugging Face, then `hf auth login`.
+  - id: flux-kontext-q4
+    role: editor
+    backend: diffusers
+    source: "black-forest-labs/FLUX.1-Kontext-dev"   # config, VAE, CLIP, T5
+    pipeline_class: FluxKontextPipeline
+    gguf_repo: "QuantStack/FLUX.1-Kontext-dev-GGUF"
+    gguf_file: "flux1-kontext-dev-Q4_K_S.gguf"         # 6.8 GB; Q3_K_M (5.4 GB) if you hit OOM
+    text_encoder_4bit: true
+    dtype: bfloat16
+    vram_mb: 7200          # peak: GGUF transformer on GPU during denoising
+    offload: model
+    default: true
+
+  # Full-precision Kontext for 24 GB+ GPUs.
   - id: flux-kontext-dev
     role: editor
     backend: diffusers
@@ -62,9 +79,8 @@ models:
     pipeline_class: FluxKontextPipeline
     dtype: bfloat16
     vram_mb: 24000
-    offload: sequential
-    default: true
-    notes: "Gated repo: accept the license on Hugging Face before download"
+    offload: model
+    enabled: false
 
   - id: qwen-image-edit
     role: editor

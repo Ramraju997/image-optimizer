@@ -16,6 +16,7 @@ from . import __version__, hardware
 from .config import get_settings
 from .jobs import JobQueue, QueueFullError
 from .models import ModelManager, ModelRegistry
+from .editors import EditParams
 from .pipeline import Pipeline
 from .planner import build_planner
 from .schemas import JobInfo
@@ -26,9 +27,8 @@ log = logging.getLogger("image-optimizer")
 ALLOWED_TYPES = {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/tiff"}
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    settings = get_settings()
+def build_runtime(settings):
+    """Everything the server (and scripts/edit.py) needs, wired from settings."""
     settings.prepare()
     hw = hardware.detect(settings.device)
     budget = settings.vram_budget_mb
@@ -38,13 +38,22 @@ async def lifespan(app: FastAPI):
     manager = ModelManager(registry, device=hw.device, budget_mb=budget,
                            loader_kwargs={"ollama_url": settings.ollama_url})
     planner = build_planner(settings, registry, manager)
-    pipeline = Pipeline(manager, planner)
+    edit_params = EditParams(steps=settings.edit_steps, guidance=settings.edit_guidance,
+                             seed=settings.edit_seed, max_area=settings.edit_max_side ** 2)
+    pipeline = Pipeline(manager, planner, settings.editor_model, edit_params)
+    return hw, budget, registry, manager, planner, pipeline
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    hw, budget, registry, manager, planner, pipeline = build_runtime(settings)
     queue = JobQueue(pipeline, settings.jobs_dir, settings.max_queue)
     queue.start()
     app.state.settings, app.state.hw, app.state.registry = settings, hw, registry
     app.state.manager, app.state.queue, app.state.planner = manager, queue, planner
-    log.info("device=%s gpu=%s vram_budget=%d MB planner=%s", hw.device, hw.gpu_name, budget,
-             type(planner).__name__)
+    log.info("device=%s gpu=%s vram_budget=%d MB planner=%s editor=%s", hw.device, hw.gpu_name,
+             budget, type(planner).__name__, settings.editor_model)
     try:
         yield
     finally:

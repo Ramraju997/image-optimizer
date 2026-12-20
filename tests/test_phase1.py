@@ -110,3 +110,35 @@ def test_manager_lru_eviction():
             await mgr.get("huge")
 
     asyncio.run(go())
+
+
+def test_diffusion_op_runs_through_editor(tmp_path, monkeypatch):
+    monkeypatch.setenv("IMGOPT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("IMGOPT_PLANNER_BACKEND", "heuristic")
+    monkeypatch.setenv("IMGOPT_EDITOR_MODEL", "stub")
+    monkeypatch.setenv("IMGOPT_EDIT_STEPS", "4")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+    from app.main import app
+
+    with TestClient(app) as c:
+        r = c.post("/jobs", data={"prompt": "change my t-shirt to a shirt"},
+                   files={"image": ("x.png", _png((200, 200, 200)), "image/png")})
+        j = _wait(c, r.json()["id"])
+        assert j["status"] == "succeeded", j.get("error")
+        assert j["plan"]["operations"][0]["op"] == "local_edit"
+        assert j["report"]["edit"]["editor"] == "stub"
+        assert "Keep the camera angle" in j["report"]["edit"]["prompts"][0]["prompt"]
+        img = Image.open(io.BytesIO(c.get(j["output_url"]).content)).convert("RGB")
+        assert img.getpixel((5, 5))[0] < 200  # stub editor darkened it
+    get_settings.cache_clear()
+
+
+def test_missing_editor_weights_fail_clearly(client):
+    # Default editor is flux-kontext-q4; diffusers isn't installed in CI.
+    r = client.post("/jobs", data={"prompt": "remove the people behind me"},
+                    files={"image": ("x.png", _png(), "image/png")})
+    j = _wait(client, r.json()["id"])
+    assert j["status"] == "failed" and "[edit]" in j["error"]
+    assert "README" in j["error"] or "download_models" in j["error"]

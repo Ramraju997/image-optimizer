@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -48,6 +48,13 @@ class Settings(BaseSettings):
     planner_max_attempts: int = 3
     planner_image_max_side: int = 1024  # downscale before sending to the VLM
     planner_fallback_heuristic: bool = True  # if the VLM is unreachable
+
+    # --- Editor (Phase 4) ---
+    editor_model: str | None = "flux-kontext-q4"  # id in models.yaml
+    edit_steps: int = 28
+    edit_guidance: float = 2.5
+    edit_seed: int = 0
+    edit_max_side: int = 1024  # Kontext works at ~1 MP
 
     # --- Jobs ---
     max_upload_mb: int = 40

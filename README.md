@@ -28,12 +28,13 @@ runs one job at a time and streams progress over WebSocket.
 | 1 | API, job queue, model registry/manager, pipeline with stub stages | ✅ |
 | 2 | VLM planner (Ollama / llama.cpp, JSON-schema constrained, validate + retry) | ✅ |
 | 3 | Grounding (SAM 2, face parsing, landmarks) | — |
-| 4 | Editors (FLUX Kontext, Qwen-Image-Edit, PuLID / IP-Adapter) | — |
+| 4 | Editors: FLUX Kontext (4-bit GGUF, fits 8 GB) ✅ · Qwen-Image-Edit, PuLID / IP-Adapter — |
 | 5 | Verification (ArcFace, LPIPS, VLM critique, retry) + finalize (color match, Real-ESRGAN) | — |
 
-Today `global_adjust` operations (exposure, contrast, saturation, temperature,
-sharpness) are applied for real; other operations are planned and reported but
-passed through until the editors land.
+Colour/tone operations run with PIL; every other operation (remove people,
+change clothes, replace background...) is one FLUX Kontext pass driven by the
+plan's instruction. Grounding masks and the ArcFace/LPIPS verifier are still
+stubs, so edits apply to the whole frame and aren't automatically retried yet.
 
 ## Quick start (Windows, PowerShell)
 
@@ -77,6 +78,39 @@ planner is reachable and whether the model has been pulled.
 
 To use llama.cpp instead, start `llama-server` with the GGUF and its `--mmproj`
 file, then set `IMGOPT_PLANNER_BACKEND=llamacpp` and `IMGOPT_LLAMACPP_URL`.
+
+## Editing on your GPU (RTX 5050 / 8 GB)
+
+The default editor, `flux-kontext-q4`, is FLUX.1 Kontext [dev] with a 4-bit GGUF
+transformer (QuantStack, Q4_K_S, 6.8 GB) and a 4-bit T5 text encoder, with
+model CPU offload. That is the configuration that fits an 8 GB card. Expect
+roughly 18 GB of downloads and 16 GB+ of system RAM in use while it loads.
+
+```powershell
+# 1. PyTorch with CUDA 12.8 (needed for RTX 50-series), then the GPU stack
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install -r requirements-gpu.txt
+python -c "import torch; print(torch.cuda.get_device_name(0))"
+
+# 2. Accept the FLUX.1 Kontext [dev] license (non-commercial) at
+#    https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev , then:
+hf auth login
+
+# 3. Download weights (only step that needs internet) and the planner
+python scripts/download_models.py
+ollama pull qwen3-vl:8b
+
+# 4. Edit
+python scripts/edit.py selfie.jpg "This is me. Remove everyone else and change my t-shirt to a shirt"
+```
+
+`scripts/edit.py` runs the same pipeline as the server, prints the EditPlan and
+per-step progress, and writes `selfie_edited.png` next to the input. Each
+diffusion operation is a separate Kontext pass (28 steps by default). Useful knobs:
+`--seed 7` for a different result, `--steps 20` for speed, and in `models.yaml`
+switch `gguf_file` to `flux1-kontext-dev-Q3_K_M.gguf` if you hit CUDA out-of-memory.
+The model manager unloads the Ollama planner before the editor loads, so the two
+never sit in VRAM together.
 
 ## API
 
@@ -123,12 +157,17 @@ app/
   schemas.py     EditPlan + job / progress models
   pipeline.py    the six stages
   planner.py     VLM planner (Ollama / llama.cpp)
+  editors.py     FLUX Kontext pass + prompt construction
   jobs.py        single-GPU asyncio job queue + pub/sub
   main.py        FastAPI app
   models/
     registry.py  models.yaml → ModelSpec
     loaders.py   backend loaders (lazy imports)
     manager.py   VRAM budget + LRU eviction + pinning
+scripts/
+  download_models.py   fetch weights into data/hf
+  edit.py              one-shot edit from the command line
 models.yaml
+requirements-gpu.txt
 tests/
 ```

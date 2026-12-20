@@ -6,7 +6,7 @@ Phase 1: every stage runs end to end with cheap stand-ins so the API, queue,
 progress events and file handling can be exercised without GPU models:
   * plan      heuristic keyword planner (replaced by the VLM in Phase 2)
   * ground    full-frame masks
-  * edit      real PIL implementation of `global_adjust`; other ops pass through
+  * edit      PIL for `global_adjust`; FLUX Kontext (GGUF) for every other op
   * verify    pixel-difference checks instead of ArcFace / LPIPS / VLM critique
   * finalize  feathered masked composite + Lanczos upscale
 """
@@ -23,6 +23,7 @@ from typing import Awaitable, Callable, Protocol
 import numpy as np
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
+from .editors import EditParams, build_prompt, run_edit
 from .models.manager import ModelManager
 from .schemas import (
     EditOperation, EditPlan, GlobalAdjustments, OpType, Stage, Target, TargetKind,
@@ -132,9 +133,12 @@ def apply_global_adjust(img: Image.Image, a: GlobalAdjustments, strength: float 
 # Pipeline
 # --------------------------------------------------------------------------- #
 class Pipeline:
-    def __init__(self, manager: ModelManager, planner: Planner | None = None):
+    def __init__(self, manager: ModelManager, planner: Planner | None = None,
+                 editor_model: str | None = None, edit_params: EditParams | None = None):
         self.manager = manager
         self.planner: Planner = planner or HeuristicPlanner()
+        self.editor_model = editor_model
+        self.edit_params = edit_params or EditParams()
 
     async def run(self, ctx: PipelineContext, progress: ProgressFn) -> PipelineContext:
         stages = [
@@ -203,22 +207,35 @@ class Pipeline:
     async def edit(self, ctx: PipelineContext, progress: ProgressFn) -> None:
         assert ctx.original is not None and ctx.plan is not None
         current = ctx.original
-        applied, skipped = [], []
+        applied, prompts = [], []
         n = len(ctx.plan.operations)
         for i, (op, mask) in enumerate(zip(ctx.plan.operations, ctx.masks)):
             if op.op == OpType.global_adjust and op.adjustments:
                 edited = apply_global_adjust(current, op.adjustments, op.strength)
-                current = Image.composite(edited, current, mask)
-                applied.append(i)
             else:
-                # Phase 3: route to FLUX Kontext / Qwen-Image-Edit via
-                # `async with self.manager.use(editor_id) as m:` (+ PuLID if preserve_identity).
-                skipped.append({"op": i, "type": op.op.value,
-                                "reason": "diffusion editor not wired yet (Phase 3)"})
-            await progress(Stage.edit, (i + 1) / n, f"operation {i + 1}/{n}", None)
+                if not self.editor_model:
+                    raise StageError(Stage.edit, f"operation '{op.op.value}' needs an editor "
+                                     "model but none is configured (IMGOPT_EDITOR_MODEL)")
+                prompt = build_prompt(op)
+                prompts.append({"op": i, "prompt": prompt})
+                await progress(Stage.edit, i / n, f"operation {i + 1}/{n}: loading editor", None)
+
+                async def on_step(step: int, total: int, _i: int = i) -> None:
+                    await progress(Stage.edit, (_i + step / total) / n,
+                                   f"operation {_i + 1}/{n}: step {step}/{total}", None)
+
+                async with self.manager.use(self.editor_model) as m:
+                    params = EditParams(**{**self.edit_params.__dict__,
+                                           "seed": self.edit_params.seed + i})
+                    edited = await run_edit(m.handle, current, prompt, params, on_step)
+                edited.save(ctx.work_dir / f"edit_{i}.png")
+            current = Image.composite(edited, current, mask)
+            applied.append(i)
+            await progress(Stage.edit, (i + 1) / n, f"operation {i + 1}/{n} done", None)
         ctx.edited = current
         current.save(ctx.work_dir / "edited.png")
-        ctx.report["edit"] = {"applied": applied, "skipped": skipped}
+        ctx.report["edit"] = {"applied": applied, "editor": self.editor_model,
+                              "prompts": prompts}
 
     async def verify(self, ctx: PipelineContext, progress: ProgressFn) -> None:
         """Phase 3: ArcFace similarity, LPIPS outside masks, VLM critique, retry.
