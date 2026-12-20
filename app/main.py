@@ -17,19 +17,13 @@ from .config import get_settings
 from .jobs import JobQueue, QueueFullError
 from .models import ModelManager, ModelRegistry
 from .pipeline import Pipeline
+from .planner import build_planner
 from .schemas import JobInfo
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("image-optimizer")
 
 ALLOWED_TYPES = {"image/png", "image/jpeg", "image/webp", "image/bmp", "image/tiff"}
-
-
-def build_planner(settings, registry, manager):
-    """Phase 1: heuristic. Phase 2 swaps in the VLM planner here."""
-    from .pipeline import HeuristicPlanner  # noqa: PLC0415
-
-    return HeuristicPlanner()
 
 
 @asynccontextmanager

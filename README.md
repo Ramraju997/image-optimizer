@@ -26,7 +26,7 @@ runs one job at a time and streams progress over WebSocket.
 | Phase | What | State |
 |---|---|---|
 | 1 | API, job queue, model registry/manager, pipeline with stub stages | ✅ |
-| 2 | VLM planner (Ollama / llama.cpp, JSON-schema constrained, validate + retry) | in progress |
+| 2 | VLM planner (Ollama / llama.cpp, JSON-schema constrained, validate + retry) | ✅ |
 | 3 | Grounding (SAM 2, face parsing, landmarks) | — |
 | 4 | Editors (FLUX Kontext, Qwen-Image-Edit, PuLID / IP-Adapter) | — |
 | 5 | Verification (ArcFace, LPIPS, VLM critique, retry) + finalize (color match, Real-ESRGAN) | — |
@@ -61,6 +61,19 @@ ollama pull qwen3-vl:8b     # ~6 GB; on a 6 GB GPU use qwen3-vl:4b
 and set `IMGOPT_PLANNER_MODEL=qwen3-vl-4b` if you use the 4B one. If Ollama isn't
 running, the server falls back to a simple keyword planner (set
 `IMGOPT_PLANNER_FALLBACK_HEURISTIC=false` to make that an error instead).
+
+### How planning works
+
+`app/planner.py` sends the image (downscaled to 1024 px) and your request to the
+VLM with the EditPlan JSON schema as a decoding constraint (Ollama `format`,
+llama.cpp `response_format`). The reply is validated with pydantic; rules the
+grammar can't express (e.g. an `object` target needs a `label`) are checked
+there, and on failure the errors are sent back so the model can correct itself
+(up to `IMGOPT_PLANNER_MAX_ATTEMPTS`, default 3). The plan used for every job is
+saved as `data/jobs/<id>/plan.json` and returned by `GET /jobs/{id}`; the
+`report.planner` field shows which planner ran, how many attempts it took, and
+the fallback reason if Ollama was unreachable. `GET /health` reports whether the
+planner is reachable and whether the model has been pulled.
 
 To use llama.cpp instead, start `llama-server` with the GGUF and its `--mmproj`
 file, then set `IMGOPT_PLANNER_BACKEND=llamacpp` and `IMGOPT_LLAMACPP_URL`.
