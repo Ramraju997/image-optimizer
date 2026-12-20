@@ -1,0 +1,115 @@
+# Model registry. Each entry is loaded on demand by app/models/manager.py.
+#
+#   role     what the pipeline asks for (planner, segmenter, face_parser,
+#            landmarks, editor, identity, verifier, upscaler)
+#   backend  which loader in app/models/loaders.py builds it
+#   source   HF repo id, Ollama tag, or a local path
+#   vram_mb  rough resident VRAM estimate; the manager evicts LRU models to fit
+#   offload  diffusers only: none | model | sequential (trade speed for VRAM)
+#
+# Estimates are for fp16/bf16. On an 8 GB laptop GPU the big editors only run
+# with offload or quantized weights — the manager will refuse a model whose
+# estimate is larger than the whole budget unless offload is set.
+
+models:
+  # ---- Planner (VLM) -------------------------------------------------------
+  - id: qwen3-vl-8b
+    role: planner
+    backend: ollama
+    source: "qwen3-vl:8b"
+    vram_mb: 7000
+    default: true
+    notes: "ollama pull qwen3-vl:8b  (use qwen3-vl:4b on 6 GB GPUs)"
+
+  - id: qwen3-vl-4b
+    role: planner
+    backend: ollama
+    source: "qwen3-vl:4b"
+    vram_mb: 4000
+
+  - id: qwen3-vl-llamacpp
+    role: planner
+    backend: llamacpp
+    source: "http://127.0.0.1:8080"   # llama-server with --mmproj
+    vram_mb: 0                        # owned by the llama-server process
+    enabled: false
+
+  # ---- Grounding -----------------------------------------------------------
+  - id: sam2.1-hiera-large
+    role: segmenter
+    backend: sam2
+    source: "facebook/sam2.1-hiera-large"
+    vram_mb: 2500
+
+  - id: face-parsing
+    role: face_parser
+    backend: transformers
+    source: "jonathandinu/face-parsing"
+    vram_mb: 400
+
+  - id: insightface-buffalo-l
+    role: landmarks
+    backend: insightface
+    source: "buffalo_l"
+    vram_mb: 800
+    notes: "Also provides ArcFace embeddings for the verifier"
+
+  # ---- Editors -------------------------------------------------------------
+  - id: flux-kontext-dev
+    role: editor
+    backend: diffusers
+    source: "black-forest-labs/FLUX.1-Kontext-dev"
+    pipeline_class: FluxKontextPipeline
+    dtype: bfloat16
+    vram_mb: 24000
+    offload: sequential
+    default: true
+    notes: "Gated repo: accept the license on Hugging Face before download"
+
+  - id: qwen-image-edit
+    role: editor
+    backend: diffusers
+    source: "Qwen/Qwen-Image-Edit-2509"
+    pipeline_class: QwenImageEditPlusPipeline
+    dtype: bfloat16
+    vram_mb: 40000
+    offload: sequential
+    enabled: false
+
+  # ---- Identity adapters ---------------------------------------------------
+  - id: pulid-flux
+    role: identity
+    backend: adapter
+    source: "guozinan/PuLID"
+    vram_mb: 1500
+    base: flux-kontext-dev
+
+  - id: ip-adapter-flux
+    role: identity
+    backend: adapter
+    source: "XLabs-AI/flux-ip-adapter"
+    vram_mb: 1200
+    base: flux-kontext-dev
+    enabled: false
+
+  # ---- Verification --------------------------------------------------------
+  - id: lpips-alex
+    role: verifier
+    backend: lpips
+    source: "alex"
+    vram_mb: 200
+
+  # ---- Finalize ------------------------------------------------------------
+  - id: realesrgan-x4
+    role: upscaler
+    backend: realesrgan
+    source: "ai-forever/Real-ESRGAN"
+    weights: "RealESRGAN_x4.pth"
+    vram_mb: 1200
+
+  # ---- Test double (no weights, used by tests and the stub pipeline) -------
+  - id: stub
+    role: test
+    backend: stub
+    source: "none"
+    vram_mb: 10
