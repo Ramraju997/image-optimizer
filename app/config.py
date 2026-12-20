@@ -71,6 +71,9 @@ class Settings(BaseSettings):
         hf_home = self.hf_home or (self.data_dir / "hf")
         hf_home.mkdir(parents=True, exist_ok=True)
         os.environ.setdefault("HF_HOME", str(hf_home))
+        # Hub kernels are an optional speed-up fetched from the Hub at load time;
+        # they break offline runs and are mostly Linux-only, so stay on PyTorch.
+        os.environ.setdefault("USE_HUB_KERNELS", "OFF")
         if self.offline:
             os.environ.setdefault("HF_HUB_OFFLINE", "1")
             os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
